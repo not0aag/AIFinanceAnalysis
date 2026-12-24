@@ -1,344 +1,148 @@
-'use client'
+"use client";
 
-import { useState, useEffect, useMemo } from 'react'
-import { motion } from 'framer-motion'
-import { Transaction, SpendingPattern } from '@/types/finance'
-import { 
-  calculateSpendingPatterns, 
-  generateFinancialReport,
-  predictFutureSpending 
-} from '@/lib/analytics'
-import CategoryBreakdown from '@/components/analytics/CategoryBreakdown'
-import TrendAnalysis from '@/components/analytics/TrendAnalysis'
-import MerchantInsights from '@/components/analytics/MerchantInsights'
-import PredictiveAnalytics from '@/components/analytics/PredictiveAnalytics'
-import ExportReport from '@/components/analytics/ExportReport'
+import { useMemo, useState } from "react";
+import { useFinance } from "@/components/finance-provider";
+import { Card, CardHint, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import dynamic from "next/dynamic";
+
+const CategoryDonut = dynamic(
+  () => import("@/components/charts").then((mod) => mod.CategoryDonut),
+  { ssr: false },
+);
+const ForecastChart = dynamic(
+  () => import("@/components/charts").then((mod) => mod.ForecastChart),
+  { ssr: false },
+);
+const TrendChart = dynamic(() => import("@/components/charts").then((mod) => mod.TrendChart), {
+  ssr: false,
+});
+import {
+  calculateFinancialMetrics,
+  cashflowSeries,
+  formatMonthLabel,
+  groupByCategory,
+  monthlyTotals,
+} from "@/lib/finance-utils";
+import { forecastSpending } from "@/lib/analytics/forecast";
+import { detectAnomalies } from "@/lib/analytics/anomalies";
+import { formatCents } from "@/lib/money";
+import Link from "next/link";
 
 export default function AnalyticsPage() {
-  const [transactions, setTransactions] = useState<Transaction[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [selectedPeriod, setSelectedPeriod] = useState<'week' | 'month' | 'quarter' | 'year'>('month')
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
-  const [showExport, setShowExport] = useState(false)
-
-  useEffect(() => {
-    const loadTransactions = () => {
-      const savedTransactions = localStorage.getItem('finance-ai-transactions')
-      
-      if (savedTransactions) {
-        const parsed = JSON.parse(savedTransactions)
-        const typedTransactions: Transaction[] = parsed.map((t: any) => ({
-          ...t,
-          id: t.id?.toString() || Date.now().toString(),
-          userId: 'user-1',
-          type: t.amount > 0 ? 'income' : 'expense',
-          createdAt: t.createdAt || t.date,
-          updatedAt: t.updatedAt || t.date
-        }))
-        setTransactions(typedTransactions)
-      }
-      
-      setIsLoading(false)
-    }
-
-    loadTransactions()
-  }, [])
-
-  // Calculate analytics data
-  const analyticsData = useMemo(() => {
-    if (transactions.length === 0) return null
-    
-    return {
-      patterns: calculateSpendingPatterns(transactions, selectedPeriod),
-      report: generateFinancialReport(transactions, selectedPeriod),
-      predictions: predictFutureSpending(transactions)
-    }
-  }, [transactions, selectedPeriod])
-
-  if (isLoading) {
-    return (
-      <div className="loading">
-        <div className="loading-spinner"></div>
-        <div className="text-body">Analyzing your financial data...</div>
-      </div>
-    )
-  }
-
-  if (transactions.length === 0) {
-    return (
-      <motion.div 
-        className="fade-in"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-      >
-        {/* Empty State */}
-        <div className="page-header">
-          <h1 className="page-title">Analytics Dashboard</h1>
-          <p className="page-subtitle">Deep insights into your financial patterns</p>
-        </div>
-
-        <div className="content-card">
-          <div className="content-card-body" style={{ textAlign: 'center', padding: 'var(--space-16)' }}>
-            <motion.div
-              style={{
-                width: '120px',
-                height: '120px',
-                background: 'linear-gradient(135deg, var(--color-blue) 0%, var(--color-blue-dark) 100%)',
-                borderRadius: 'var(--radius-large)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto var(--space-8) auto',
-                fontSize: '60px',
-                color: 'white',
-                boxShadow: 'var(--shadow-large)'
-              }}
-              animate={{ 
-                rotate: [0, 10, -10, 0],
-                scale: [1, 1.05, 1]
-              }}
-              transition={{ 
-                duration: 3,
-                repeat: Infinity,
-                repeatDelay: 1
-              }}
-            >
-              📊
-            </motion.div>
-            <h2 className="text-title-2" style={{ marginBottom: 'var(--space-4)' }}>
-              No Data to Analyze Yet
-            </h2>
-            <p className="text-body" style={{ 
-              color: 'var(--color-text-secondary)',
-              marginBottom: 'var(--space-8)',
-              maxWidth: '500px',
-              margin: '0 auto var(--space-8) auto'
-            }}>
-              Add transactions to unlock powerful analytics including spending patterns, 
-              trend analysis, and AI-powered predictions.
-            </p>
-            <button
-              className="btn btn-primary btn-large"
-              onClick={() => window.location.href = '/dashboard'}
-            >
-              Add Your First Transaction
-            </button>
-          </div>
-        </div>
-      </motion.div>
-    )
-  }
-
-  if (!analyticsData) return null
+  const { transactions, settings } = useFinance();
+  const [period, setPeriod] = useState<"month" | "quarter" | "year">("month");
+  const metrics = useMemo(
+    () => calculateFinancialMetrics(transactions, period),
+    [transactions, period],
+  );
+  const forecast = useMemo(() => forecastSpending(transactions), [transactions]);
+  const anomalies = useMemo(() => detectAnomalies(transactions).slice(0, 6), [transactions]);
+  const months = monthlyTotals(transactions).map((row) => ({
+    ...row,
+    month: formatMonthLabel(row.month),
+  }));
+  const categories = Object.entries(groupByCategory(transactions)).map(([name, value]) => ({
+    name,
+    value,
+  }));
+  const savings = cashflowSeries(transactions).map((row) => ({
+    month: formatMonthLabel(row.month),
+    amountCents: row.balanceCents,
+  }));
+  const money = (cents: number) => formatCents(cents, settings.currency, settings.locale);
 
   return (
-    <motion.div 
-      className="fade-in"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-    >
-      {/* Enhanced Header with Controls */}
-      <div className="page-header" style={{ 
-        display: 'flex', 
-        justifyContent: 'space-between', 
-        alignItems: 'flex-start',
-        flexWrap: 'wrap',
-        gap: 'var(--space-4)',
-        marginBottom: 'var(--space-12)'
-      }}>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="page-title">Analytics Dashboard</h1>
-          <p className="page-subtitle">
-            {analyticsData.report.period.start} - {analyticsData.report.period.end}
+          <h1 className="text-3xl font-semibold">Analytics</h1>
+          <p className="text-[var(--color-muted)]">
+            Compare periods, inspect cash flow, and review the forecast.
           </p>
         </div>
-        
-        <div style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center' }}>
-          {/* Period Selector */}
-          <select
-            className="input"
-            value={selectedPeriod}
-            onChange={(e) => setSelectedPeriod(e.target.value as any)}
-            style={{ 
-              minWidth: '150px',
-              padding: 'var(--space-2) var(--space-4)'
-            }}
-          >
-            <option value="week">Past Week</option>
-            <option value="month">Past Month</option>
-            <option value="quarter">Past Quarter</option>
-            <option value="year">Past Year</option>
-          </select>
-          
-          {/* Export Button */}
-          <button
-            className="btn btn-secondary"
-            onClick={() => setShowExport(true)}
-            style={{ 
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--space-2)'
-            }}
-          >
-            <span>📥</span>
-            Export Report
-          </button>
+        <div className="flex gap-2">
+          {(["month", "quarter", "year"] as const).map((item) => (
+            <Button
+              key={item}
+              variant={period === item ? "primary" : "secondary"}
+              onClick={() => setPeriod(item)}
+            >
+              {item}
+            </Button>
+          ))}
+          <Link href="/dashboard/report">
+            <Button variant="secondary">Print report</Button>
+          </Link>
         </div>
       </div>
-
-      {/* Key Metrics Summary */}
-      <div className="stats-grid" style={{ marginBottom: 'var(--space-12)' }}>
-        <motion.div 
-          className="stat-card"
-          whileHover={{ scale: 1.02 }}
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-        >
-          <div className="stat-header">
-            <div className="stat-icon green">📈</div>
-            <div className={`stat-badge ${analyticsData.report.income.growth >= 0 ? 'positive' : 'negative'}`}>
-              {analyticsData.report.income.growth >= 0 ? '+' : ''}{analyticsData.report.income.growth.toFixed(1)}%
-            </div>
-          </div>
-          <div className="stat-label">Total Income</div>
-          <div className="stat-value">${analyticsData.report.income.total.toLocaleString()}</div>
-          <div className="stat-change positive">
-            vs previous {selectedPeriod}
-          </div>
-        </motion.div>
-
-        <motion.div 
-          className="stat-card"
-          whileHover={{ scale: 1.02 }}
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
-        >
-          <div className="stat-header">
-            <div className="stat-icon red">📉</div>
-            <div className="stat-badge negative">
-              {((analyticsData.report.expenses.total / analyticsData.report.income.total) * 100).toFixed(0)}%
-            </div>
-          </div>
-          <div className="stat-label">Total Expenses</div>
-          <div className="stat-value">${analyticsData.report.expenses.total.toLocaleString()}</div>
-          <div className="stat-change">
-            of total income
-          </div>
-        </motion.div>
-
-        <motion.div 
-          className="stat-card"
-          whileHover={{ scale: 1.02 }}
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
-        >
-          <div className="stat-header">
-            <div className="stat-icon blue">💰</div>
-            <div className={`stat-badge ${analyticsData.report.savings.rate >= 20 ? 'positive' : 'negative'}`}>
-              {analyticsData.report.savings.rate.toFixed(0)}%
-            </div>
-          </div>
-          <div className="stat-label">Savings Rate</div>
-          <div className="stat-value">${analyticsData.report.savings.amount.toLocaleString()}</div>
-          <div className="stat-change">
-            {analyticsData.report.savings.rate >= 20 ? 'Excellent!' : 'Room to improve'}
-          </div>
-        </motion.div>
-
-        <motion.div 
-          className="stat-card"
-          whileHover={{ scale: 1.02 }}
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
-        >
-          <div className="stat-header">
-            <div className="stat-icon purple">🎯</div>
-            <div className="stat-badge positive">
-              {analyticsData.predictions.accuracy.toFixed(0)}%
-            </div>
-          </div>
-          <div className="stat-label">Prediction Accuracy</div>
-          <div className="stat-value">${analyticsData.predictions.nextMonth.toLocaleString()}</div>
-          <div className="stat-change">
-            projected next month
-          </div>
-        </motion.div>
+      <div className="grid gap-4 md:grid-cols-3">
+        <Card>
+          <CardTitle>Income</CardTitle>
+          <p className="mt-2 text-2xl font-semibold">{money(metrics.incomeCents)}</p>
+        </Card>
+        <Card>
+          <CardTitle>Expenses</CardTitle>
+          <p className="mt-2 text-2xl font-semibold">{money(metrics.expenseCents)}</p>
+        </Card>
+        <Card>
+          <CardTitle>Forecast</CardTitle>
+          <p className="mt-2 text-2xl font-semibold">{money(forecast.nextMonthCents)}</p>
+          <CardHint>
+            Range {money(forecast.lowCents)} – {money(forecast.highCents)}
+          </CardHint>
+        </Card>
       </div>
-
-      {/* Main Analytics Content */}
-      <div className="grid" style={{ 
-        gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))',
-        gap: 'var(--space-8)'
-      }}>
-        {/* Category Breakdown */}
-        <motion.div
-          initial={{ opacity: 0, x: -20 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ delay: 0.5 }}
-        >
-          <CategoryBreakdown
-            data={analyticsData.report.expenses.byCategory}
-            total={analyticsData.report.expenses.total}
-            onCategorySelect={setSelectedCategory}
-            selectedCategory={selectedCategory}
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card>
+          <CardTitle>Spending trend</CardTitle>
+          <TrendChart
+            data={months.map((row) => ({ month: row.month, amountCents: row.expenseCents }))}
+            currency={settings.currency}
+            locale={settings.locale}
           />
-        </motion.div>
-
-        {/* Trend Analysis */}
-        <motion.div
-          initial={{ opacity: 0, x: 20 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ delay: 0.6 }}
-        >
-          <TrendAnalysis
-            patterns={analyticsData.patterns}
-            selectedCategory={selectedCategory}
-          />
-        </motion.div>
+        </Card>
+        <Card>
+          <CardTitle>Cumulative savings</CardTitle>
+          <TrendChart data={savings} currency={settings.currency} locale={settings.locale} />
+        </Card>
       </div>
-
-      {/* Additional Insights Row */}
-      <div className="grid" style={{ 
-        gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))',
-        gap: 'var(--space-8)',
-        marginTop: 'var(--space-8)'
-      }}>
-        {/* Merchant Insights */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.7 }}
-        >
-          <MerchantInsights
-            merchants={analyticsData.report.expenses.topMerchants}
-            transactions={transactions}
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card>
+          <CardTitle>All-time categories</CardTitle>
+          <CategoryDonut data={categories} currency={settings.currency} locale={settings.locale} />
+        </Card>
+        <Card>
+          <CardTitle>Forecast fan</CardTitle>
+          <ForecastChart
+            history={forecast.history}
+            forecastCents={forecast.nextMonthCents}
+            currency={settings.currency}
+            locale={settings.locale}
           />
-        </motion.div>
-
-        {/* Predictive Analytics */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.8 }}
-        >
-          <PredictiveAnalytics
-            predictions={analyticsData.predictions}
-            patterns={analyticsData.patterns}
-          />
-        </motion.div>
+          <ul className="mt-4 space-y-2 text-sm">
+            {forecast.byCategory.slice(0, 5).map((item) => (
+              <li key={item.category} className="flex justify-between">
+                <span>{item.category}</span>
+                <span>
+                  {money(item.nextMonthCents)} · {item.trend}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
       </div>
-
-      {/* Export Modal */}
-      {showExport && (
-        <ExportReport
-          report={analyticsData.report}
-          onClose={() => setShowExport(false)}
-        />
-      )}
-    </motion.div>
-  )
+      <Card>
+        <CardTitle>Anomaly timeline</CardTitle>
+        <ul className="mt-4 space-y-3 text-sm">
+          {anomalies.length === 0 ? <li>No unusual charges stood out.</li> : null}
+          {anomalies.map((item) => (
+            <li key={item.transactionId}>
+              {item.reason} ({item.severity})
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
+  );
 }
