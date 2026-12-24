@@ -1,380 +1,244 @@
-import {
-  Transaction,
-  FinancialMetrics,
-  SpendingPattern,
-} from "@/types/finance";
+import type { Budget, FinancialMetrics, Goal, Transaction } from "@/types/finance";
+import { percentChange, sumCents } from "@/lib/money";
 
-/**
- * Safely parse amount from user input, avoiding floating-point precision issues
- * Converts to cents first, then back to dollars
- *
- * Examples:
- * - parseAmount("200") -> 200.00 (not 199.99999...)
- * - parseAmount("99.99") -> 99.99 (not 99.98999...)
- * - parseAmount("$1,234.56") -> 1234.56
- *
- * @param value - The value to parse (string or number)
- * @returns Safely parsed number with exactly 2 decimal places
- */
-export function parseAmount(value: string | number): number {
-  if (typeof value === "number") {
-    // Already a number, just ensure 2 decimal places
-    return Math.round(value * 100) / 100;
+export type PeriodKey = "week" | "month" | "quarter" | "year";
+
+export function startOfPeriod(period: PeriodKey, now = new Date()): Date {
+  const date = new Date(now);
+  date.setHours(0, 0, 0, 0);
+  if (period === "week") {
+    const day = date.getDay();
+    date.setDate(date.getDate() - day);
+    return date;
   }
-
-  // Remove currency symbols, commas, and other non-numeric chars (except . and -)
-  const cleaned = value.toString().replace(/[^0-9.-]/g, "");
-  const parsed = parseFloat(cleaned);
-
-  if (isNaN(parsed)) return 0;
-
-  // Round to 2 decimal places using cents to avoid floating-point errors
-  // This converts 200 -> 20000 cents -> back to 200.00
-  return Math.round(parsed * 100) / 100;
-}
-
-export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  }).format(amount);
-}
-
-export function formatPercentage(value: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "percent",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 1,
-  }).format(value / 100);
-}
-
-export function formatDate(
-  date: Date | string,
-  format: "short" | "long" | "relative" = "short"
-): string {
-  const dateObj = typeof date === "string" ? new Date(date) : date;
-
-  if (format === "relative") {
-    const now = new Date();
-    const diff = now.getTime() - dateObj.getTime();
-    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-
-    if (days === 0) return "Today";
-    if (days === 1) return "Yesterday";
-    if (days < 7) return `${days} days ago`;
-    if (days < 30) return `${Math.floor(days / 7)} weeks ago`;
-    if (days < 365) return `${Math.floor(days / 30)} months ago`;
-    return `${Math.floor(days / 365)} years ago`;
+  if (period === "month") {
+    date.setDate(1);
+    return date;
   }
+  if (period === "quarter") {
+    date.setMonth(Math.floor(date.getMonth() / 3) * 3, 1);
+    return date;
+  }
+  date.setMonth(0, 1);
+  return date;
+}
 
-  return new Intl.DateTimeFormat("en-US", {
-    year: format === "long" ? "numeric" : "2-digit",
-    month: format === "long" ? "long" : "short",
-    day: "numeric",
-  }).format(dateObj);
+export function previousPeriodRange(
+  period: PeriodKey,
+  now = new Date(),
+): { start: Date; end: Date } {
+  const currentStart = startOfPeriod(period, now);
+  const end = new Date(currentStart);
+  const start = new Date(currentStart);
+  if (period === "week") start.setDate(start.getDate() - 7);
+  if (period === "month") start.setMonth(start.getMonth() - 1);
+  if (period === "quarter") start.setMonth(start.getMonth() - 3);
+  if (period === "year") start.setFullYear(start.getFullYear() - 1);
+  return { start, end };
+}
+
+export function inRange(dateIso: string, start: Date, end?: Date): boolean {
+  const date = new Date(dateIso);
+  if (date < start) return false;
+  if (end && date >= end) return false;
+  return true;
+}
+
+export function monthKey(dateIso: string): string {
+  const date = new Date(dateIso);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function formatMonthLabel(key: string): string {
+  const [year, month] = key.split("-").map(Number);
+  return new Date(year, (month ?? 1) - 1, 1).toLocaleDateString("en-US", {
+    month: "short",
+    year: "2-digit",
+  });
+}
+
+export function signedAmount(transaction: Transaction): number {
+  return transaction.type === "income" ? transaction.amountCents : -transaction.amountCents;
+}
+
+export function expensesOf(transactions: Transaction[]): Transaction[] {
+  return transactions.filter((transaction) => transaction.type === "expense");
+}
+
+export function incomeOf(transactions: Transaction[]): Transaction[] {
+  return transactions.filter((transaction) => transaction.type === "income");
+}
+
+export function totalExpenseCents(transactions: Transaction[]): number {
+  return sumCents(expensesOf(transactions).map((transaction) => transaction.amountCents));
+}
+
+export function totalIncomeCents(transactions: Transaction[]): number {
+  return sumCents(incomeOf(transactions).map((transaction) => transaction.amountCents));
+}
+
+export function groupByCategory(transactions: Transaction[]): Record<string, number> {
+  return expensesOf(transactions).reduce<Record<string, number>>((acc, transaction) => {
+    acc[transaction.category] = (acc[transaction.category] ?? 0) + transaction.amountCents;
+    return acc;
+  }, {});
+}
+
+export function groupByMerchant(
+  transactions: Transaction[],
+): { name: string; amountCents: number; count: number }[] {
+  const map = new Map<string, { amountCents: number; count: number }>();
+  for (const transaction of expensesOf(transactions).filter(
+    (item) => item.category !== "Savings",
+  )) {
+    const name = transaction.merchant || transaction.description;
+    const current = map.get(name) ?? { amountCents: 0, count: 0 };
+    current.amountCents += transaction.amountCents;
+    current.count += 1;
+    map.set(name, current);
+  }
+  return Array.from(map.entries())
+    .map(([name, data]) => ({ name, ...data }))
+    .sort((a, b) => b.amountCents - a.amountCents);
+}
+
+export function monthlyTotals(
+  transactions: Transaction[],
+): { month: string; incomeCents: number; expenseCents: number }[] {
+  const map = new Map<string, { incomeCents: number; expenseCents: number }>();
+  for (const transaction of transactions) {
+    const key = monthKey(transaction.date);
+    const current = map.get(key) ?? { incomeCents: 0, expenseCents: 0 };
+    if (transaction.type === "income") current.incomeCents += transaction.amountCents;
+    else current.expenseCents += transaction.amountCents;
+    map.set(key, current);
+  }
+  return Array.from(map.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, totals]) => ({ month, ...totals }));
+}
+
+export function dailySpend(transactions: Transaction[]): Record<string, number> {
+  return expensesOf(transactions).reduce<Record<string, number>>((acc, transaction) => {
+    const day = transaction.date.slice(0, 10);
+    acc[day] = (acc[day] ?? 0) + transaction.amountCents;
+    return acc;
+  }, {});
 }
 
 export function calculateFinancialMetrics(
   transactions: Transaction[],
-  period: "week" | "month" | "year" = "month"
+  period: PeriodKey = "month",
+  now = new Date(),
 ): FinancialMetrics {
-  const now = new Date();
-  let startDate: Date;
-
-  switch (period) {
-    case "week":
-      startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      break;
-    case "month":
-      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-      break;
-    case "year":
-      startDate = new Date(now.getFullYear(), 0, 1);
-      break;
-  }
-
-  const periodTransactions = transactions.filter(
-    (t) => new Date(t.date) >= startDate
+  const start = startOfPeriod(period, now);
+  const previous = previousPeriodRange(period, now);
+  const current = transactions.filter((transaction) => inRange(transaction.date, start));
+  const prior = transactions.filter((transaction) =>
+    inRange(transaction.date, previous.start, previous.end),
   );
-  const previousPeriodTransactions = transactions.filter((t) => {
-    const date = new Date(t.date);
-    const prevStartDate = new Date(startDate);
-    prevStartDate.setMonth(prevStartDate.getMonth() - 1);
-    return date >= prevStartDate && date < startDate;
-  });
 
-  // Current period calculations
-  const income = periodTransactions
-    .filter((t) => t.type === "income")
-    .reduce((sum, t) => sum + t.amount, 0);
-
-  const expenses = periodTransactions
-    .filter((t) => t.type === "expense")
-    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-
-  const netWorth = income - expenses;
-  const savingsRate = income > 0 ? ((income - expenses) / income) * 100 : 0;
-
-  // Previous period calculations
-  const prevIncome = previousPeriodTransactions
-    .filter((t) => t.type === "income")
-    .reduce((sum, t) => sum + t.amount, 0);
-
-  const prevExpenses = previousPeriodTransactions
-    .filter((t) => t.type === "expense")
-    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-
-  const prevNetWorth = prevIncome - prevExpenses;
-  const prevSavingsRate =
-    prevIncome > 0 ? ((prevIncome - prevExpenses) / prevIncome) * 100 : 0;
-
-  // Calculate changes
-  const netWorthChange =
-    prevNetWorth !== 0 ? ((netWorth - prevNetWorth) / prevNetWorth) * 100 : 0;
-  const incomeChange =
-    prevIncome !== 0 ? ((income - prevIncome) / prevIncome) * 100 : 0;
-  const expenseChange =
-    prevExpenses !== 0 ? ((expenses - prevExpenses) / prevExpenses) * 100 : 0;
-  const savingsRateChange = savingsRate - prevSavingsRate;
-
-  // Find top category
-  const categoryExpenses = new Map<string, number>();
-  periodTransactions
-    .filter((t) => t.type === "expense")
-    .forEach((t) => {
-      const current = categoryExpenses.get(t.category) || 0;
-      categoryExpenses.set(t.category, current + Math.abs(t.amount));
-    });
-
-  const topCategory =
-    Array.from(categoryExpenses.entries()).sort(
-      (a, b) => b[1] - a[1]
-    )[0]?.[0] || "None";
+  const incomeCents = totalIncomeCents(current);
+  const expenseCents = totalExpenseCents(current);
+  const prevIncome = totalIncomeCents(prior);
+  const prevExpense = totalExpenseCents(prior);
+  const netCents = incomeCents - expenseCents;
+  const prevNet = prevIncome - prevExpense;
+  const categories = groupByCategory(current);
+  const topCategory = Object.entries(categories).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "None";
+  const expenseCount = expensesOf(current).length;
 
   return {
-    netWorth,
-    netWorthChange,
-    income,
-    incomeChange,
-    expenses,
-    expenseChange,
-    savingsRate,
-    savingsRateChange,
+    incomeCents,
+    expenseCents,
+    netCents,
+    savingsRate: incomeCents > 0 ? ((incomeCents - expenseCents) / incomeCents) * 100 : 0,
+    incomeChange: percentChange(incomeCents, prevIncome),
+    expenseChange: percentChange(expenseCents, prevExpense),
+    netChange: percentChange(netCents, prevNet),
     topCategory,
-    transactionCount: periodTransactions.length,
-    averageTransactionSize:
-      periodTransactions.length > 0
-        ? periodTransactions.reduce((sum, t) => sum + Math.abs(t.amount), 0) /
-          periodTransactions.length
-        : 0,
+    transactionCount: current.length,
+    averageExpenseCents: expenseCount > 0 ? Math.round(expenseCents / expenseCount) : 0,
   };
 }
 
-export function calculateSpendingPatterns(
+export function budgetSpentCents(
+  budget: Budget,
   transactions: Transaction[],
-  period: "week" | "month" | "quarter" | "year" = "month"
-): SpendingPattern[] {
-  const categoryMap = new Map<string, { amounts: number[]; dates: Date[] }>();
+  now = new Date(),
+): number {
+  const start = new Date(budget.startDate);
+  const periodStart =
+    budget.period === "weekly" ? startOfPeriod("week", now) : startOfPeriod("month", now);
+  const effectiveStart = start > periodStart ? start : periodStart;
+  return totalExpenseCents(
+    transactions.filter(
+      (transaction) =>
+        transaction.category === budget.category && inRange(transaction.date, effectiveStart),
+    ),
+  );
+}
 
-  transactions
-    .filter((t) => t.type === "expense")
-    .forEach((t) => {
-      if (!categoryMap.has(t.category)) {
-        categoryMap.set(t.category, { amounts: [], dates: [] });
-      }
-      const data = categoryMap.get(t.category)!;
-      data.amounts.push(Math.abs(t.amount));
-      data.dates.push(new Date(t.date));
-    });
+export function goalProgress(goal: Goal): number {
+  if (goal.targetCents <= 0) return 0;
+  return Math.min(100, (goal.currentCents / goal.targetCents) * 100);
+}
 
-  return Array.from(categoryMap.entries()).map(([category, data]) => {
-    const total = data.amounts.reduce((sum, amount) => sum + amount, 0);
-    const average = total / data.amounts.length;
+export function projectedGoalDate(goal: Goal, now = new Date()): string | null {
+  if (goal.currentCents >= goal.targetCents) return now.toISOString();
+  const contributions = [...goal.contributions].sort((a, b) => a.date.localeCompare(b.date));
+  if (contributions.length < 2) return null;
+  const first = new Date(contributions[0].date).getTime();
+  const last = new Date(contributions[contributions.length - 1].date).getTime();
+  const days = Math.max(1, (last - first) / 86_400_000);
+  const contributed = contributions.reduce((sum, item) => sum + item.amountCents, 0);
+  const perDay = contributed / days;
+  if (perDay <= 0) return null;
+  const remaining = goal.targetCents - goal.currentCents;
+  const eta = new Date(now.getTime() + (remaining / perDay) * 86_400_000);
+  return eta.toISOString();
+}
 
-    // Calculate trend
-    const recentAvg =
-      data.amounts.slice(-5).reduce((sum, a) => sum + a, 0) /
-      Math.min(5, data.amounts.length);
-    const olderAvg =
-      data.amounts.slice(0, -5).reduce((sum, a) => sum + a, 0) /
-      Math.max(1, data.amounts.length - 5);
-
-    let trend: "increasing" | "decreasing" | "stable" = "stable";
-    const percentageChange =
-      olderAvg > 0 ? ((recentAvg - olderAvg) / olderAvg) * 100 : 0;
-
-    if (percentageChange > 10) trend = "increasing";
-    else if (percentageChange < -10) trend = "decreasing";
-
-    return {
-      category,
-      averageMonthly: average,
-      trend,
-      percentageChange,
-      forecast: {
-        nextMonth: average * (1 + percentageChange / 100),
-        confidence: Math.min(90, 50 + data.amounts.length * 2),
-      },
-    };
+export function cashflowSeries(
+  transactions: Transaction[],
+): { month: string; netCents: number; balanceCents: number }[] {
+  const months = monthlyTotals(transactions);
+  let balance = 0;
+  return months.map((row) => {
+    const netCents = row.incomeCents - row.expenseCents;
+    balance += netCents;
+    return { month: row.month, netCents, balanceCents: balance };
   });
 }
 
-export function generateFinancialReport(
+export function filterTransactions(
   transactions: Transaction[],
-  period: "week" | "month" | "quarter" | "year" = "month"
-) {
-  const now = new Date();
-  let startDate: Date;
-  let endDate = now;
-
-  switch (period) {
-    case "week":
-      startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      break;
-    case "month":
-      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-      break;
-    case "quarter":
-      startDate = new Date(
-        now.getFullYear(),
-        Math.floor(now.getMonth() / 3) * 3,
-        1
-      );
-      break;
-    case "year":
-      startDate = new Date(now.getFullYear(), 0, 1);
-      break;
-  }
-
-  const periodTransactions = transactions.filter((t) => {
-    const date = new Date(t.date);
-    return date >= startDate && date <= endDate;
+  query: {
+    search?: string;
+    type?: "all" | "income" | "expense";
+    category?: string;
+    from?: string;
+    to?: string;
+  },
+): Transaction[] {
+  const search = query.search?.trim().toLowerCase();
+  return transactions.filter((transaction) => {
+    if (query.type && query.type !== "all" && transaction.type !== query.type) return false;
+    if (query.category && query.category !== "all" && transaction.category !== query.category)
+      return false;
+    if (query.from && transaction.date < query.from) return false;
+    if (query.to && transaction.date > `${query.to}T23:59:59.999Z`) return false;
+    if (!search) return true;
+    const haystack = [
+      transaction.description,
+      transaction.merchant,
+      transaction.category,
+      transaction.notes,
+      ...transaction.tags,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(search);
   });
-
-  // Income analysis
-  const incomeTransactions = periodTransactions.filter(
-    (t) => t.type === "income"
-  );
-  const incomeByCategory = incomeTransactions.reduce((acc, t) => {
-    acc[t.category] = (acc[t.category] || 0) + t.amount;
-    return acc;
-  }, {} as Record<string, number>);
-
-  // Expense analysis
-  const expenseTransactions = periodTransactions.filter(
-    (t) => t.type === "expense"
-  );
-  const expensesByCategory = expenseTransactions.reduce((acc, t) => {
-    acc[t.category] = (acc[t.category] || 0) + Math.abs(t.amount);
-    return acc;
-  }, {} as Record<string, number>);
-
-  // Top merchants
-  const merchantMap = new Map<string, { amount: number; count: number }>();
-  expenseTransactions.forEach((t) => {
-    const merchant = t.merchant || t.name;
-    if (!merchantMap.has(merchant)) {
-      merchantMap.set(merchant, { amount: 0, count: 0 });
-    }
-    const data = merchantMap.get(merchant)!;
-    data.amount += Math.abs(t.amount);
-    data.count++;
-  });
-
-  const topMerchants = Array.from(merchantMap.entries())
-    .map(([name, data]) => ({ name, ...data }))
-    .sort((a, b) => b.amount - a.amount)
-    .slice(0, 10);
-
-  const totalIncome = incomeTransactions.reduce((sum, t) => sum + t.amount, 0);
-  const totalExpenses = expenseTransactions.reduce(
-    (sum, t) => sum + Math.abs(t.amount),
-    0
-  );
-
-  return {
-    period: {
-      start: formatDate(startDate, "long"),
-      end: formatDate(endDate, "long"),
-    },
-    income: {
-      total: totalIncome,
-      byCategory: incomeByCategory,
-      growth: 0, // Calculate based on previous period
-    },
-    expenses: {
-      total: totalExpenses,
-      byCategory: expensesByCategory,
-      topMerchants,
-    },
-    savings: {
-      amount: totalIncome - totalExpenses,
-      rate:
-        totalIncome > 0
-          ? ((totalIncome - totalExpenses) / totalIncome) * 100
-          : 0,
-      goalProgress: 0, // Calculate based on goals
-    },
-    insights: [],
-    recommendations: [],
-  };
-}
-
-export function predictFutureSpending(transactions: Transaction[]) {
-  // Simple prediction based on historical average with trend adjustment
-  const monthlyExpenses = new Map<string, number>();
-
-  transactions
-    .filter((t) => t.type === "expense")
-    .forEach((t) => {
-      const date = new Date(t.date);
-      const monthKey = `${date.getFullYear()}-${date.getMonth()}`;
-      const current = monthlyExpenses.get(monthKey) || 0;
-      monthlyExpenses.set(monthKey, current + Math.abs(t.amount));
-    });
-
-  const monthlyData = Array.from(monthlyExpenses.values());
-  const average =
-    monthlyData.reduce((sum, amount) => sum + amount, 0) / monthlyData.length;
-
-  // Calculate trend
-  const recentMonths = monthlyData.slice(-3);
-  const olderMonths = monthlyData.slice(-6, -3);
-  const recentAvg =
-    recentMonths.reduce((sum, a) => sum + a, 0) / recentMonths.length;
-  const olderAvg =
-    olderMonths.reduce((sum, a) => sum + a, 0) /
-    Math.max(1, olderMonths.length);
-
-  const trend = olderAvg > 0 ? (recentAvg - olderAvg) / olderAvg : 0;
-  const nextMonth = average * (1 + trend);
-
-  return {
-    nextMonth,
-    trend: trend * 100,
-    confidence: Math.min(95, 60 + monthlyData.length * 5),
-    accuracy: 85 + Math.random() * 10, // Simulated accuracy
-  };
-}
-
-export function calculateCategoryBudgetSuggestions(
-  transactions: Transaction[],
-  monthlyIncome: number
-): Record<string, number> {
-  // Based on 50/30/20 rule with adjustments
-  const suggestions: Record<string, number> = {
-    Housing: monthlyIncome * 0.28,
-    Transportation: monthlyIncome * 0.15,
-    "Food & Dining": monthlyIncome * 0.12,
-    Utilities: monthlyIncome * 0.06,
-    Insurance: monthlyIncome * 0.05,
-    Healthcare: monthlyIncome * 0.04,
-    Entertainment: monthlyIncome * 0.05,
-    Shopping: monthlyIncome * 0.05,
-    Savings: monthlyIncome * 0.2,
-  };
-
-  return suggestions;
 }

@@ -8,67 +8,167 @@ datasource db {
 }
 
 model User {
-  id            String    @id @default(cuid())
-  email         String    @unique
-  name          String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  
-  accounts      Account[]
-  transactions  Transaction[]
-  budgets       Budget[]
-  insights      Insight[]
+  id         String   @id @default(cuid())
+  supabaseId String?  @unique
+  email      String   @unique
+  name       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  accounts       Account[]
+  transactions   Transaction[]
+  budgets        Budget[]
+  goals          Goal[]
+  insights       Insight[]
+  recurringRules RecurringRule[]
+  categories     Category[]
+  settings       Settings?
 }
 
 model Account {
-  id            String    @id @default(cuid())
-  userId        String
-  name          String
-  type          String    // checking, savings, credit
-  balance       Float     @default(0)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  
-  user          User      @relation(fields: [userId], references: [id])
-  transactions  Transaction[]
+  id           String   @id @default(cuid())
+  userId       String
+  name         String
+  type         String
+  balanceCents Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([userId])
 }
 
 model Transaction {
-  id            String    @id @default(cuid())
-  userId        String
-  accountId     String
-  amount        Float
-  description   String
-  category      String
-  date          DateTime
-  type          String    // income, expense
-  createdAt     DateTime  @default(now())
-  
-  user          User      @relation(fields: [userId], references: [id])
-  account       Account   @relation(fields: [accountId], references: [id])
+  id          String   @id @default(cuid())
+  userId      String
+  accountId   String
+  amountCents Int
+  description String
+  merchant    String?
+  category    String
+  date        DateTime
+  type        String
+  notes       String?
+  tags        String[] @default([])
+  recurring   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+  @@index([userId, category])
 }
 
 model Budget {
-  id            String    @id @default(cuid())
-  userId        String
-  category      String
-  amount        Float
-  period        String    // monthly, weekly
-  startDate     DateTime
-  endDate       DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  
-  user          User      @relation(fields: [userId], references: [id])
+  id          String    @id @default(cuid())
+  userId      String
+  category    String
+  amountCents Int
+  period      String
+  rollover    Boolean   @default(false)
+  alertAt     Int       @default(80)
+  startDate   DateTime
+  endDate     DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Goal {
+  id                 String   @id @default(cuid())
+  userId             String
+  name               String
+  targetCents        Int
+  currentCents       Int      @default(0)
+  deadline           DateTime
+  category           String
+  priority           String
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contributions GoalContribution[]
+
+  @@index([userId])
+}
+
+model GoalContribution {
+  id          String   @id @default(cuid())
+  goalId      String
+  amountCents Int
+  date        DateTime
+  note        String?
+  createdAt   DateTime @default(now())
+
+  goal Goal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@index([goalId, date])
 }
 
 model Insight {
-  id            String    @id @default(cuid())
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  content   String
+  source    String   @default("local")
+  data      Json?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model RecurringRule {
+  id            String   @id @default(cuid())
   userId        String
-  type          String    // spending_pattern, saving_tip, anomaly
-  content       String
-  data          Json?
-  createdAt     DateTime  @default(now())
-  
-  user          User      @relation(fields: [userId], references: [id])
+  merchant      String
+  category      String
+  amountCents   Int
+  cadence       String
+  nextDate      DateTime
+  lastSeen      DateTime
+  confidence    Int
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Category {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  kind      String
+  color     String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
+}
+
+model Settings {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  currency        String   @default("USD")
+  locale          String   @default("en-US")
+  theme           String   @default("system")
+  monthlyIncomeCents Int   @default(0)
+  emergencyFundCents Int   @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

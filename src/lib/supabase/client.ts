@@ -1,12 +1,16 @@
 import { createBrowserClient } from "@supabase/ssr";
+import { isSupabaseConfigured, parseEnv } from "@/lib/env";
 
 export function createClient() {
-  // Use dummy values during build if env vars are missing
-  const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
-  const supabaseAnonKey =
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    "placeholder-anon-key-for-build-only";
+  if (!isSupabaseConfigured()) {
+    throw new Error("Supabase is not configured");
+  }
 
-  return createBrowserClient(supabaseUrl, supabaseAnonKey);
+  const env = parseEnv();
+  return createBrowserClient(env.NEXT_PUBLIC_SUPABASE_URL!, env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
+}
+
+export function tryCreateClient() {
+  if (!isSupabaseConfigured()) return null;
+  return createClient();
 }

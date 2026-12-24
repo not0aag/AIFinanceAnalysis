@@ -1,26 +1,37 @@
-// Comprehensive type definitions for the entire app
-export interface Transaction {
+export type TransactionType = "income" | "expense";
+export type BudgetPeriod = "weekly" | "monthly";
+export type GoalCategory = "savings" | "debt" | "investment" | "purchase" | "other";
+export type GoalPriority = "low" | "medium" | "high";
+export type InsightType =
+  "warning" | "opportunity" | "achievement" | "prediction" | "recommendation";
+export type InsightImpact = "high" | "medium" | "low";
+export type InsightSource = "local" | "ai";
+export type RecurringCadence = "weekly" | "biweekly" | "monthly" | "yearly";
+export type AppMode = "demo" | "authenticated";
+
+export interface Account {
   id: string;
   userId: string;
   name: string;
-  amount: number;
-  category: string;
-  subcategory?: string;
-  date: string;
-  type: "income" | "expense";
-  recurring?: boolean;
-  recurringFrequency?: "daily" | "weekly" | "monthly" | "yearly";
-  tags?: string[];
-  notes?: string;
+  type: "checking" | "savings" | "credit";
+  balanceCents: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Transaction {
+  id: string;
+  userId: string;
+  accountId: string;
+  amountCents: number;
+  description: string;
   merchant?: string;
-  paymentMethod?: "cash" | "credit" | "debit" | "bank_transfer" | "other";
-  isVerified?: boolean;
-  attachments?: string[];
-  location?: {
-    latitude: number;
-    longitude: number;
-    address?: string;
-  };
+  category: string;
+  date: string;
+  type: TransactionType;
+  notes?: string;
+  tags: string[];
+  recurring: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -29,132 +40,143 @@ export interface Budget {
   id: string;
   userId: string;
   category: string;
-  allocated: number;
-  spent: number;
-  period: "weekly" | "monthly" | "yearly";
+  amountCents: number;
+  period: BudgetPeriod;
+  rollover: boolean;
+  alertAt: number;
   startDate: string;
-  endDate: string;
-  notifications: {
-    enabled: boolean;
-    threshold: number; // percentage
-  };
-  rollover?: boolean;
-  color?: string;
-  icon?: string;
+  endDate?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
-export interface FinancialGoal {
+export interface GoalContribution {
+  id: string;
+  goalId: string;
+  amountCents: number;
+  date: string;
+  note?: string;
+}
+
+export interface Goal {
   id: string;
   userId: string;
   name: string;
-  targetAmount: number;
-  currentAmount: number;
+  targetCents: number;
+  currentCents: number;
   deadline: string;
-  category: "savings" | "debt" | "investment" | "purchase" | "other";
-  priority: "low" | "medium" | "high";
-  autoContribute?: {
-    enabled: boolean;
-    amount: number;
-    frequency: "weekly" | "monthly";
-  };
-  milestones?: {
-    percentage: number;
-    reached: boolean;
-    reachedDate?: string;
-  }[];
+  category: GoalCategory;
+  priority: GoalPriority;
   notes?: string;
+  contributions: GoalContribution[];
+  createdAt: string;
+  updatedAt: string;
 }
 
-export interface AIInsight {
+export interface Insight {
   id: string;
-  type:
-    | "warning"
-    | "opportunity"
-    | "achievement"
-    | "prediction"
-    | "recommendation";
+  userId: string;
+  type: InsightType;
   title: string;
-  description: string;
-  impact: "high" | "medium" | "low";
-  category: string;
+  content: string;
+  source: InsightSource;
+  impact: InsightImpact;
   actionItems: string[];
-  potentialSavings?: number;
-  timeframe: string;
-  confidence: number; // 0-100
-  dismissed?: boolean;
+  potentialSavingsCents?: number;
   createdAt: string;
 }
 
-export interface FinancialProfile {
-  userId: string;
-  monthlyIncome: number;
-  monthlyExpenses: number;
-  netWorth?: number;
-  savingsGoal: number;
-  riskTolerance: "conservative" | "moderate" | "aggressive";
-  creditScore?: number;
-  financialGoals?: FinancialGoal[];
-  preferences: {
-    currency: string;
-    timezone: string;
-    fiscalYearStart: number; // month (1-12)
-    notifications: {
-      email: boolean;
-      push: boolean;
-      sms: boolean;
-    };
-  };
-}
-
-export interface SpendingPattern {
+export interface RecurringCharge {
+  id: string;
+  merchant: string;
   category: string;
-  averageMonthly: number;
-  trend: "increasing" | "decreasing" | "stable";
-  percentageChange: number;
-  forecast: {
-    nextMonth: number;
-    confidence: number;
-  };
+  amountCents: number;
+  cadence: RecurringCadence;
+  lastSeen: string;
+  nextDate: string;
+  occurrences: number;
+  confidence: number;
+  transactionIds: string[];
 }
 
-export interface FinancialReport {
-  period: {
-    start: string;
-    end: string;
-  };
-  income: {
-    total: number;
-    byCategory: Record<string, number>;
-    growth: number;
-  };
-  expenses: {
-    total: number;
-    byCategory: Record<string, number>;
-    topMerchants: Array<{
-      name: string;
-      amount: number;
-      count: number;
-    }>;
-  };
-  savings: {
-    amount: number;
-    rate: number;
-    goalProgress: number;
-  };
-  insights: AIInsight[];
-  recommendations: string[];
+export interface UserSettings {
+  currency: string;
+  locale: string;
+  theme: "light" | "dark" | "system";
+  monthlyIncomeCents: number;
+  emergencyFundCents: number;
+  displayName: string;
+  email: string;
 }
-// Add FinancialMetrics to the existing types
+
+export interface FinanceSnapshot {
+  accounts: Account[];
+  transactions: Transaction[];
+  budgets: Budget[];
+  goals: Goal[];
+  settings: UserSettings;
+}
+
+export interface HealthScoreBreakdown {
+  key: string;
+  label: string;
+  score: number;
+  max: number;
+  detail: string;
+}
+
+export interface HealthScore {
+  score: number;
+  grade: "Excellent" | "Good" | "Fair" | "Needs attention";
+  breakdown: HealthScoreBreakdown[];
+  summary: string;
+}
+
+export interface CategoryForecast {
+  category: string;
+  nextMonthCents: number;
+  lowCents: number;
+  highCents: number;
+  confidence: number;
+  trend: "increasing" | "decreasing" | "stable";
+}
+
+export interface SpendingForecast {
+  nextMonthCents: number;
+  lowCents: number;
+  highCents: number;
+  confidence: number;
+  byCategory: CategoryForecast[];
+  history: { month: string; amountCents: number }[];
+}
+
+export interface Anomaly {
+  transactionId: string;
+  category: string;
+  amountCents: number;
+  zScore: number;
+  reason: string;
+  severity: "high" | "medium" | "low";
+}
+
 export interface FinancialMetrics {
-  netWorth: number;
-  netWorthChange: number;
-  income: number;
-  incomeChange: number;
-  expenses: number;
-  expenseChange: number;
+  incomeCents: number;
+  expenseCents: number;
+  netCents: number;
   savingsRate: number;
-  savingsRateChange: number;
+  incomeChange: number;
+  expenseChange: number;
+  netChange: number;
   topCategory: string;
   transactionCount: number;
-  averageTransactionSize: number;
+  averageExpenseCents: number;
+}
+
+export interface AppStatus {
+  mode: AppMode;
+  demoMode: boolean;
+  databaseConfigured: boolean;
+  supabaseConfigured: boolean;
+  openaiConfigured: boolean;
+  aiSource: InsightSource;
 }

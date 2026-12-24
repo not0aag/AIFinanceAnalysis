@@ -1,177 +1,111 @@
-import { Transaction } from "@/types/finance";
+import { z } from "zod";
+import { ALL_CATEGORIES } from "@/lib/categories";
 
-interface ValidationResult {
-  isValid: boolean;
-  errors: string[];
-}
+const isoDate = z
+  .string()
+  .min(1)
+  .refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date");
 
-export function validateTransaction(
-  transaction: Partial<Transaction>
-): ValidationResult {
-  const errors: string[] = [];
+export const transactionTypeSchema = z.enum(["income", "expense"]);
+export const budgetPeriodSchema = z.enum(["weekly", "monthly"]);
+export const goalCategorySchema = z.enum(["savings", "debt", "investment", "purchase", "other"]);
+export const goalPrioritySchema = z.enum(["low", "medium", "high"]);
 
-  // Required fields
-  if (!transaction.name || transaction.name.trim().length === 0) {
-    errors.push("Transaction name is required");
-  }
+export const transactionInputSchema = z.object({
+  accountId: z.string().min(1).optional(),
+  amountCents: z.number().int().positive().max(100_000_000),
+  description: z.string().trim().min(1).max(200),
+  merchant: z.string().trim().max(100).optional(),
+  category: z.string().trim().min(1).max(50),
+  date: isoDate,
+  type: transactionTypeSchema,
+  notes: z.string().trim().max(500).optional(),
+  tags: z.array(z.string().trim().min(1).max(30)).max(10).optional(),
+  recurring: z.boolean().optional(),
+});
 
-  if (transaction.amount === undefined || transaction.amount === null) {
-    errors.push("Amount is required");
-  } else if (transaction.amount === 0) {
-    errors.push("Amount cannot be zero");
-  } else if (Math.abs(transaction.amount) > 1000000) {
-    errors.push("Amount seems unusually high. Please verify.");
-  }
+export const transactionUpdateSchema = transactionInputSchema.partial();
 
-  if (!transaction.category) {
-    errors.push("Category is required");
-  }
+export const budgetInputSchema = z.object({
+  category: z.string().trim().min(1).max(50),
+  amountCents: z.number().int().positive().max(100_000_000),
+  period: budgetPeriodSchema,
+  rollover: z.boolean().optional(),
+  alertAt: z.number().int().min(1).max(100).optional(),
+  startDate: isoDate.optional(),
+});
 
-  if (!transaction.date) {
-    errors.push("Date is required");
-  } else {
-    const date = new Date(transaction.date);
-    if (isNaN(date.getTime())) {
-      errors.push("Invalid date format");
-    } else if (date > new Date()) {
-      errors.push("Transaction date cannot be in the future");
-    }
-  }
+export const goalInputSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  targetCents: z.number().int().positive().max(1_000_000_000),
+  currentCents: z.number().int().min(0).optional(),
+  deadline: isoDate,
+  category: goalCategorySchema,
+  priority: goalPrioritySchema,
+  notes: z.string().trim().max(500).optional(),
+});
 
-  // Optional field validation
-  if (transaction.notes && transaction.notes.length > 500) {
-    errors.push("Notes cannot exceed 500 characters");
-  }
+export const goalContributionSchema = z.object({
+  amountCents: z.number().int().positive().max(100_000_000),
+  date: isoDate.optional(),
+  note: z.string().trim().max(200).optional(),
+});
 
-  if (transaction.tags && transaction.tags.length > 10) {
-    errors.push("Cannot have more than 10 tags");
-  }
+export const settingsInputSchema = z.object({
+  currency: z.string().trim().min(3).max(3).optional(),
+  locale: z.string().trim().min(2).max(20).optional(),
+  theme: z.enum(["light", "dark", "system"]).optional(),
+  monthlyIncomeCents: z.number().int().min(0).optional(),
+  emergencyFundCents: z.number().int().min(0).optional(),
+  displayName: z.string().trim().min(1).max(80).optional(),
+});
 
-  if (transaction.merchant && transaction.merchant.length > 100) {
-    errors.push("Merchant name too long");
-  }
+export const chatInputSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().max(4000),
+      }),
+    )
+    .max(20)
+    .optional(),
+});
 
-  return {
-    isValid: errors.length === 0,
-    errors,
-  };
-}
+export const categorizeInputSchema = z.object({
+  description: z.string().trim().min(1).max(200),
+  merchant: z.string().trim().max(100).optional(),
+});
 
-export function validateBudget(budget: any): ValidationResult {
-  const errors: string[] = [];
+export const csvRowSchema = z.object({
+  date: isoDate,
+  description: z.string().trim().min(1),
+  amountCents: z.number().int(),
+  category: z.string().optional(),
+  type: transactionTypeSchema.optional(),
+  merchant: z.string().optional(),
+  notes: z.string().optional(),
+});
 
-  if (!budget.category) {
-    errors.push("Budget category is required");
-  }
+export const csvMappingSchema = z.object({
+  date: z.string().min(1),
+  description: z.string().min(1),
+  amount: z.string().min(1),
+  category: z.string().optional(),
+  type: z.string().optional(),
+  merchant: z.string().optional(),
+  notes: z.string().optional(),
+});
 
-  if (budget.allocated === undefined || budget.allocated <= 0) {
-    errors.push("Budget amount must be greater than 0");
-  }
-
-  if (budget.allocated > 100000) {
-    errors.push("Budget amount seems unusually high");
-  }
-
-  if (!budget.period) {
-    errors.push("Budget period is required");
-  }
-
-  if (budget.notifications?.threshold !== undefined) {
-    if (
-      budget.notifications.threshold < 0 ||
-      budget.notifications.threshold > 100
-    ) {
-      errors.push("Notification threshold must be between 0 and 100");
-    }
-  }
-
-  return {
-    isValid: errors.length === 0,
-    errors,
-  };
-}
-
-export function validateGoal(goal: any): ValidationResult {
-  const errors: string[] = [];
-
-  if (!goal.name || goal.name.trim().length === 0) {
-    errors.push("Goal name is required");
-  }
-
-  if (goal.targetAmount === undefined || goal.targetAmount <= 0) {
-    errors.push("Target amount must be greater than 0");
-  }
-
-  if (goal.currentAmount < 0) {
-    errors.push("Current amount cannot be negative");
-  }
-
-  if (goal.currentAmount > goal.targetAmount) {
-    errors.push("Current amount cannot exceed target amount");
-  }
-
-  if (!goal.deadline) {
-    errors.push("Goal deadline is required");
-  } else {
-    const deadline = new Date(goal.deadline);
-    if (deadline <= new Date()) {
-      errors.push("Deadline must be in the future");
-    }
-  }
-
-  if (!goal.category) {
-    errors.push("Goal category is required");
-  }
-
-  if (!goal.priority) {
-    errors.push("Goal priority is required");
-  }
-
-  return {
-    isValid: errors.length === 0,
-    errors,
-  };
-}
-
-export function sanitizeInput(input: string): string {
-  // Remove any potentially harmful characters
-  return input
-    .trim()
-    .replace(/[<>]/g, "") // Remove HTML tags
-    .replace(/[^\w\s\-.,!?$€£¥₹@#%&()\[\]{}:;'"]/gi, "") // Keep only safe characters
-    .slice(0, 1000); // Limit length
+export function isKnownCategory(category: string): boolean {
+  return (ALL_CATEGORIES as readonly string[]).includes(category);
 }
 
 export function validateEmail(email: string): boolean {
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  return emailRegex.test(email);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-export function validatePassword(password: string): ValidationResult {
-  const errors: string[] = [];
-
-  if (password.length < 8) {
-    errors.push("Password must be at least 8 characters long");
-  }
-
-  if (!/[A-Z]/.test(password)) {
-    errors.push("Password must contain at least one uppercase letter");
-  }
-
-  if (!/[a-z]/.test(password)) {
-    errors.push("Password must contain at least one lowercase letter");
-  }
-
-  if (!/[0-9]/.test(password)) {
-    errors.push("Password must contain at least one number");
-  }
-
-  if (!/[!@#$%^&*(),.?":{}|<>]/.test(password)) {
-    errors.push("Password must contain at least one special character");
-  }
-
-  return {
-    isValid: errors.length === 0,
-    errors,
-  };
+export function sanitizeText(input: string, max = 1000): string {
+  return input.replace(/[<>]/g, "").trim().slice(0, max);
 }
